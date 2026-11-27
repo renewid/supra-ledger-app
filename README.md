@@ -19,11 +19,11 @@ This repository only presents the project. The source code is kept private for n
 | SDK | Ledger SDK v27.1.7, `Makefile.standard_app`, `lib_standard_app` |
 | CI | Ledger's mandatory workflows (build, guidelines enforcer), CodeQL, unit tests, lint, spell check, functional tests, host-library tests against the emulated app, checked before every merge (on GitHub or with the same checks in Ledger's dev-tools image): all green except the enforcer's `APP_LOAD_PARAMS` check, which can only pass once the app is registered in Ledger's app database |
 | Release | 0.1.0 (tagged, binaries with SHA-256 hashes); work after it on the main branch |
-| Tests | Ragger functional tests with snapshots of every review screen on all five devices; unit tests covering 92 % of the app's parser and helper code, including every truncated and extended form of each clear-signed transaction |
+| Tests | Ragger functional tests with snapshots of every review screen on all five devices (592 passing); unit tests covering 92 % of the app's parser and helper code, including every truncated and extended form of each clear-signed transaction |
 | Host library | `hw-app-supra` (TypeScript, any Ledger transport), tested end to end against the app in Speculos, with an integration guide for wallet teams |
 | Fuzzing | Transaction-parser fuzzer covering every clear-signed function, run with ASan, UBSan and MSan in Ledger's ClusterFuzzLite workflow and with ASan and UBSan before every merge, no findings |
-| Security review | First in-house audit of the whole app with Claude Fable 5.2 (November 2026), all findings fixed. It does not replace the independent security audit, which is still to come |
-| Static analysis | CodeQL `security-and-quality`: 0 results |
+| Security review | First in-house audit of the whole app with Claude Fable 5.2 (November 2026): 2 medium and 5 low findings, all fixed and covered by tests ([details](#in-house-audit)). It does not replace the independent security audit, which is still to come |
+| Static analysis | CodeQL `security-and-quality`: 0 results (last GitHub run 2026-11-12); Clang Static Analyzer on all five devices before every merge: no findings |
 
 ## Features
 
@@ -42,8 +42,46 @@ This repository only presents the project. The source code is kept private for n
 - **Address verification** on the device, in the long form StarKey and Suprascan use
 - **Blind-signing setting**, off by default; with it off, the device explains why and offers to open the settings
 - **Message signing**: printable ASCII is shown in full; other UTF-8 text (umlauts, emoji, line breaks) only with blind signing and as a hash, like Ledger's Solana app; data with other control characters is refused
-- **Path restriction**: only hardened `m/44'/<coin type>'/...` paths (SLIP-10 ed25519)
+- **Path restriction**: only account paths `m/44'/<coin type>'/<account>'/<change>'/<index>'`, every level hardened (SLIP-10 ed25519)
 - **Security fixes** over the upstream app, including stricter detection of the clear-signed framework functions, a length check so no byte is signed without being decoded, key material removed from debug output and checked crypto calls
+
+## In-house audit
+
+A first audit of the whole app, done in-house with Claude Fable 5.2 (an AI model by Anthropic) on 2026-11-14. The fixes were merged on 2026-11-15. **This is not the independent security audit**, which is still to come (see "Road to a listing").
+
+- **Scope:** all of the app's C code (about 4,300 lines), the build configuration, the host library and the CI.
+- **Method:** a code review against Ledger's development and security requirements. Four of the seven findings were reproduced in Ledger's Speculos emulator before the fix and checked again after it. The other three were found by reading the code and are covered by new tests.
+- **Result:** no finding allowed signing without a review on the device, and none exposed key material.
+
+### Findings
+
+| ID | Severity | Area | Finding | Status |
+|---|---|---|---|---|
+| M1 | Medium | Display | During clear signing, a very long coin type was shown cut off, so two coins of the same module could not be told apart | Fixed: names are never shown cut; such transactions need blind signing |
+| M2 | Medium | Parser, display | Module, function and struct names were shown as sent, so control characters could make the screen differ from the signed data | Fixed: only valid Move names are accepted |
+| N1 | Low | Paths | Paths of any depth from 2 to 10 levels were accepted | Fixed: exactly five hardened levels |
+| N2 | Low | Request state | Commands arriving during a review were refused by the SDK only | Fixed: the app checks the request itself before signing |
+| N3 | Low | Request state | Request data stayed in memory after an answer or an error | Fixed: wiped after every answer and every error |
+| N4 | Low | Messages | Messages with control characters could be blind-signed; such data can resemble on-chain structures | Fixed: rejected, except tab and line breaks |
+| N5 | Low | Sign command | Found while fixing: a path that could not be read left the request open | Fixed: any path error ends the request |
+
+### Tests and results
+
+| Test | Result |
+|---|---|
+| Emulator reproduction of each finding, before the fix | 4 of 7 reproduced: M1, M2, N2 and N5 (N1, N3 and N4 were found by reading the code) |
+| The same emulator probes, after the fix | long coin type → blind signing; invalid names → rejected; unreadable path → request ended |
+| New regression tests | unit tests for names, message text and path depth; functional tests for every rejection and for both blind-signing fallbacks, with new screenshots on all five devices |
+| Full test suite after the fixes | 5 builds without warnings, unit tests 11/11, Ragger 592 passed, Ledger guidelines enforcer and Clang Static Analyzer without findings, fuzzer 9.9 million runs without findings, host library 14/14 against the emulator |
+
+**Still open:**
+- **Not covered:** physical devices, the Ledger SDK itself, and a new CodeQL run on GitHub.
+- **Smaller notes, not fixed yet:**
+  - the public-key response still carries a chain code that Ed25519 has no use for
+  - the fuzzer does not yet cover the display formatting
+  - the CI tools are not pinned to exact versions
+
+The full report is available to the Supra team on request.
 
 ## Demo
 
@@ -86,7 +124,7 @@ Next:
 
 ## Proof of state
 
-The work shown here corresponds to commit `a52a1371094bf243d7051b8decde4e0caca14260` of the private repository.
+The work shown here corresponds to commit `40e9e6d3cb69c734ff6bd888908a41056c9fc705` of the private repository.
 
 ## Contact
 
